@@ -18,15 +18,22 @@ const shared = z.object({
   evidenceExcerpt: text,
   flags: z.array(text),
 });
+const band = z.enum(["unknown", "below", "within", "above"]);
 const version = shared.extend({
+  attachmentReferenced: z.boolean().optional(),
+  salaryComparison: z.object({
+    minimumLpa: z.number().nonnegative(), maximumLpa: z.number().nonnegative(),
+    currency: z.literal("INR"), expectedCtcLpa: duration, status: band,
+    boundaryLpa: duration, differenceLpa: duration,
+  }).optional(),
   evidence: z.array(z.object({
     source: z.enum(["resume", "cover", "application"]),
     text,
-  })),
+  })).max(3),
   calculatedMonths: duration,
   experienceClaimYears: duration,
   expectedLpa: z.number().nullable(),
-  salaryBand: z.enum(["unknown", "below", "within", "above"]),
+  salaryBand: band,
   preference: text.nullable(),
 });
 const candidate = shared.extend({ versions: z.array(version).min(1) });
@@ -62,8 +69,12 @@ export function listCandidates(page?: PageOptions): Candidate[] {
   return paginate(read(recordsPath(), z.array(candidate)), page);
 }
 
-export function getCandidate(id: string): Candidate | null {
-  return listCandidates().find(c => c.id === id || c.versions.some(v => v.id === id)) ?? null;
+export function getCandidate(id: string, groups = listCandidates()): Candidate | null {
+  const key = id.trim();
+  const exact = groups.find(c => c.id === key || c.versions.some(v => v.id === key));
+  if (exact) return exact;
+  const matches = groups.filter(c => c.versions.some(v => v.id.toLowerCase() === key.toLowerCase()));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function isDuplicate(c: Candidate) {
@@ -112,8 +123,12 @@ const jobPhrase = "Java Spring Boot PostgreSQL Kafka microservices REST APIs ord
 function baseline(groups: Candidate[], page?: PageOptions) {
   const hits = groups.flatMap(group => group.versions.flatMap(version => {
     const resume = version.evidence.find(e => e.source === "resume")?.text ?? "";
-    if (!/\bjava\b/i.test(resume) || !/\bspring\b/i.test(resume)) return [];
-    return [{ id: version.id, groupId: group.id, copied: resume.includes(jobPhrase) }];
+    const javaIndex = resume.search(/\bjava\b/i);
+    const springIndex = resume.search(/\bspring\b/i);
+    if (javaIndex < 0 || springIndex < 0) return [];
+    const phraseIndex = resume.indexOf(jobPhrase);
+    return [{ id: version.id, groupId: group.id, copied: phraseIndex >= 0,
+      evidence: { source: "resume", javaIndex, springIndex, phraseIndex } }];
   }));
   return {
     matches: hits.length,
@@ -126,15 +141,39 @@ export function getKeywordBaseline(page?: PageOptions) {
   return baseline(listCandidates(), page);
 }
 
-export function getMissingInformation(page?: PageOptions) {
+export function workPreference(value: string | null) {
+  return value && /^(remote only|remote|hybrid|on[ -]?site|in[ -]?office)$/i.test(value) ? value : null;
+}
+
+export const missingFields = [
+  "cv", "readable_pdf", "employmentDates", "experience", "expectedLpa",
+  "workPreference", "applicationEvidence", "conflictingExperience", "backendExperienceMonths",
+] as const;
+type MissingField = typeof missingFields[number];
+
+export function getMissingInformation(page: PageOptions & { missing?: MissingField } = {}) {
   const gaps = listCandidates().flatMap(group => group.versions.flatMap(v => {
-    const missing: string[] = [];
+    const missing: MissingField[] = [];
     if (v.flags.includes("missing_cv")) missing.push("cv");
     if (v.flags.includes("check_pdf")) missing.push("readable_pdf");
     if (v.statedBackendExperienceMonths === null) missing.push("backendExperienceMonths");
     if (v.flags.includes("unknown_experience")) missing.push("experience");
+    if (v.calculatedMonths === null) missing.push("employmentDates");
+    if (!workPreference(v.preference)) {
+      missing.push("workPreference");
+    }
     if (v.expectedLpa === null) missing.push("expectedLpa");
-    return missing.length ? [{ id: v.id, groupId: group.id, missing }] : [];
+    if (!v.evidence.some(e => e.text.trim())) missing.push("applicationEvidence");
+    if (group.flags.includes("conflicting_experience")) missing.push("conflictingExperience");
+    if (!missing.length || (page.missing && !missing.includes(page.missing))) return [];
+    return [{
+      id: v.id, groupId: group.id, missing,
+      sources: v.evidence.map(e => e.source),
+      attachmentReferenced: v.attachmentReferenced ?? null,
+      experienceClaimYears: v.experienceClaimYears,
+      statedBackendExperienceMonths: v.statedBackendExperienceMonths,
+      manualReviewRequired: v.flags.includes("manual_review"),
+    }];
   }));
   return paginate(gaps, page);
 }

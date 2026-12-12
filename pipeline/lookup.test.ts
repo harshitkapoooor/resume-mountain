@@ -1,3 +1,4 @@
+import { demoDirectory } from "./test-data.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,7 +30,7 @@ test("Python intake to Eve candidate library", t => {
   assert.equal(getCandidate("unknown"), null);
   assert.deepEqual(getCandidate("C001")?.skills, ["Go", "Postgres"]);
   assert.equal(getCandidate("C001")?.statedBackendExperienceMonths, null);
-  const [fixture] = JSON.parse(readFileSync("agent/data/candidates.json", "utf8"));
+  const [fixture] = JSON.parse(readFileSync("pipeline/fixtures/candidates.json", "utf8"));
   assert.partialDeepStrictEqual(getCandidate("C002"), fixture);
   const salary = getCandidate("C003")!.versions[0];
   assert.equal(salary.expectedLpa, 45);
@@ -83,7 +84,8 @@ test("demo replay, review groups, pagination and resume-only baseline", t => {
     else process.env.RESUME_RECORDS = previous;
     rmSync(dir, { recursive: true, force: true });
   });
-  const source = "mountain612/applications.json";
+  const demo = demoDirectory(dir);
+  const source = join(demo, "applications.json");
   const run = () => execFileSync("python3", ["pipeline/intake.py", "--out", dir, source],
     { stdio: "inherit" });
   run();
@@ -108,7 +110,7 @@ test("demo replay, review groups, pagination and resume-only baseline", t => {
   assert.deepEqual(getMissingInformation({ limit: 3 }), gaps.slice(0, 3));
 
   const rows: { id: string; resume: string }[] = JSON.parse(readFileSync(source, "utf8"));
-  const { keywords } = JSON.parse(readFileSync("mountain612/job.json", "utf8"));
+  const { keywords } = JSON.parse(readFileSync(join(demo, "job.json"), "utf8"));
   const expected = rows.filter(r => /\bjava\b/i.test(r.resume) && /\bspring\b/i.test(r.resume));
   const hits = getKeywordBaseline();
   assert.deepEqual(hits.results.map(h => h.id).sort(), expected.map(r => r.id).sort());

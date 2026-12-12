@@ -6,6 +6,8 @@ export {
   getFailedApplications,
   getKeywordBaseline,
   getMissingInformation,
+  missingFields,
+  workPreference,
   getProcessingStatistics,
   type PageOptions,
   type Candidate,

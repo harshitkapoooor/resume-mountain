@@ -6,6 +6,8 @@ import re
 import sqlite3
 import subprocess
 from datetime import date
+from decimal import Decimal
+from math import isfinite
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -77,7 +79,14 @@ def extract(row, low, high):
     if amount and not re.fullmatch(r'\d+(?:\.\d+)?', amount):
         raise ValueError('invalid expectedLpa')
     pay = float(amount) if amount else None
+    if pay is not None and not isfinite(pay):
+        raise ValueError('invalid expectedLpa')
     status = 'unknown' if pay is None else 'below' if pay < low else 'above' if pay > high else 'within'
+    boundary = low if status == 'below' else high if status == 'above' else None
+    difference = None if pay is None else 0 if boundary is None else float(
+        abs(Decimal(str(pay)) - Decimal(str(boundary))))
+    comparison = dict(minimumLpa=low, maximumLpa=high, currency='INR', expectedCtcLpa=pay,
+                      boundaryLpa=boundary, differenceLpa=difference, status=status)
     phone = re.sub(r'\D', '', field('phone'))
     if len(phone) == 12 and phone.startswith('91'):
         phone = phone[2:]
@@ -95,7 +104,9 @@ def extract(row, low, high):
             flags.remove('unknown_experience')
     return dict(id=field('id'), skills=skills, statedBackendExperienceMonths=stated, experienceClaimYears=total,
                 calculatedMonths=calculated, evidenceExcerpt=text, evidence=evidence,
-                expectedLpa=pay, salaryBand=status, preference=field('preference') or None,
+                expectedLpa=pay, salaryBand=status, salaryComparison=comparison,
+                attachmentReferenced=bool(field('attachment') or field('file')),
+                preference=field('preference') or None,
                 flags=flags, links=links)
 
 
@@ -127,7 +138,7 @@ def group(records):
 
 
 def run(files, output, low=18, high=24):
-    if not 0 <= low <= high:
+    if not 0 <= low <= high or not isfinite(high):
         raise ValueError('invalid salary band')
     output.mkdir(parents=True, exist_ok=True)
     failures = []
