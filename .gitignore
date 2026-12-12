@@ -17,3 +17,12 @@ failures.json
 report.csv
 records.tmp
 failures.tmp
+
+# Private controls, answer keys and local parser fixtures
+/mountain612/private-fictional.json
+/mountain612/review-tests.json
+/mountain612/hr-baseline.json
+/mountain612/attachments/
+/mountain612/applications.csv
+/mountain612/invalid.json
+/mountain612/broken.json

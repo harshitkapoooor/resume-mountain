@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   getBatchSummary, getCandidate, getDuplicateApplications,
   getFailedApplications, listCandidates,
+  getKeywordBaseline, getMissingInformation, getProcessingStatistics,
 } from "../agent/lib/candidates.ts";
 
 test("Python intake to Eve candidate library", t => {
@@ -71,4 +72,48 @@ test("Python intake to Eve candidate library", t => {
   writeFileSync(records, JSON.stringify(raw));
   assert.doesNotMatch(JSON.stringify(listCandidates()), /@|1111111111|98765|43210|0000000000/);
   assert.deepEqual(getCandidate("X")?.skills, ["Java"]);
+});
+
+test("demo replay, review groups, pagination and resume-only baseline", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mountain612-"));
+  const previous = process.env.RESUME_RECORDS;
+  process.env.RESUME_RECORDS = join(dir, "records.json");
+  t.after(() => {
+    if (previous === undefined) delete process.env.RESUME_RECORDS;
+    else process.env.RESUME_RECORDS = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const source = "mountain612/applications.json";
+  const run = () => execFileSync("python3", ["pipeline/intake.py", "--out", dir, source],
+    { stdio: "inherit" });
+  run();
+  const original = listCandidates();
+  run();
+  assert.deepEqual(listCandidates(), original);
+  assert.partialDeepStrictEqual(getProcessingStatistics(), {
+    submissions: 612, reviewGroups: 588, additionalGroupedSubmissions: 24,
+    keywordMatches: 41, copiedKeywordStrings: 21, failures: 0,
+  });
+  assert.equal(getDuplicateApplications().length, 24);
+  assert.deepEqual(getCandidate("C008"), getCandidate("C005"));
+  assert.deepEqual(getFailedApplications(), []);
+  assert.deepEqual(listCandidates({ offset: 580, limit: 20 }), original.slice(580));
+  assert.deepEqual(listCandidates({ offset: 588 }), []);
+  assert.throws(() => listCandidates({ limit: -1 }), RangeError);
+  assert.deepEqual(getDuplicateApplications({ offset: 1, limit: 2 }),
+    getDuplicateApplications().slice(1, 3));
+  const gaps = getMissingInformation();
+  assert.ok(gaps.find(g => g.id === "C006")?.missing.includes("cv"));
+  assert.ok(gaps.find(g => g.id === "C004")?.missing.includes("readable_pdf"));
+  assert.deepEqual(getMissingInformation({ limit: 3 }), gaps.slice(0, 3));
+
+  const rows: { id: string; resume: string }[] = JSON.parse(readFileSync(source, "utf8"));
+  const { keywords } = JSON.parse(readFileSync("mountain612/job.json", "utf8"));
+  const expected = rows.filter(r => /\bjava\b/i.test(r.resume) && /\bspring\b/i.test(r.resume));
+  const hits = getKeywordBaseline();
+  assert.deepEqual(hits.results.map(h => h.id).sort(), expected.map(r => r.id).sort());
+  assert.deepEqual(hits.results.filter(h => h.copied).map(h => h.id).sort(),
+    expected.filter(r => r.resume.includes(keywords)).map(r => r.id).sort());
+  assert.deepEqual(getKeywordBaseline({ offset: 40, limit: 10 }),
+    { matches: 41, copiedKeywordStrings: 21, results: hits.results.slice(40) });
 });
