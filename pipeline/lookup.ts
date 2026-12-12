@@ -19,7 +19,24 @@ const shared = z.object({
   flags: z.array(text),
 });
 const band = z.enum(["unknown", "below", "within", "above"]);
+const indicator = z.enum([
+  "empty", "short_text", "invalid_unicode", "abnormal_distribution", "fragmented_words",
+  "unreadable", "low_confidence", "document_timeout", "ocr_timeout", "ocr_unavailable",
+  "ocr_failed", "invalid_pdf", "invalid_image", "poppler_unavailable",
+]);
+const extractionPage = z.object({
+  sourceRef: z.string().regex(/^doc-[a-f0-9]{16}$/),
+  pageNumber: z.number().int().min(1).max(25),
+  method: z.enum(["poppler", "tesseract", "mixed"]),
+  nativeIndicators: z.array(indicator).max(10),
+  qualityIndicators: z.array(indicator).max(10),
+  ocrConfidence: z.number().min(0).max(100).nullable(),
+  processingFlags: z.array(z.literal("uncertain_extraction")).max(1),
+  manualReviewRequired: z.boolean(),
+});
 const version = shared.extend({
+  submitted: z.iso.date().nullable().default(null),
+  extractionPages: z.array(extractionPage).max(25).default([]),
   attachmentReferenced: z.boolean().optional(),
   salaryComparison: z.object({
     minimumLpa: z.number().nonnegative(), maximumLpa: z.number().nonnegative(),
@@ -87,13 +104,17 @@ export function getDuplicateApplications(page?: PageOptions) {
 
 const failures = z.array(z.tuple([z.string(), z.number(), z.string()]));
 
+const documentErrors = new Set(["password_protected", "invalid_image", "ocr_timeout",
+  "ocr_unavailable", "ocr_failed", "poppler_unavailable", "document_timeout",
+  "oversized_document", "empty_document", "unsupported file format"]);
+
 export function getFailedApplications(page?: PageOptions) {
   const path = resolve(dirname(recordsPath()), "failures.json");
   // Filenames and subprocess errors may contain names, contact details or local paths.
   const results = read(path, failures).map(([file, row, error], index) => ({
     failure: index + 1,
     row,
-    reason: file.toLowerCase().endsWith(".pdf") ? "PDF extraction failed"
+    reason: documentErrors.has(error) ? error : file.toLowerCase().endsWith(".pdf") ? "PDF extraction failed"
       : error === "invalid expectedLpa" ? error : "Input processing failed",
   }));
   return paginate(results, page);

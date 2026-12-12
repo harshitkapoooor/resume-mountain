@@ -10,6 +10,11 @@ from decimal import Decimal
 from math import isfinite
 from pathlib import Path
 
+if __package__:
+    from .documents import FORMATS, document, quality
+else:
+    from documents import FORMATS, document, quality
+
 ROOT = Path(__file__).resolve().parent
 SKILLS = ['Spring Boot', 'Java', 'Kotlin', 'Go', 'Postgres', 'PostgreSQL', 'Kafka', 'Python', 'SQL', 'Redis', 'Node.js', 'Docker']
 MONTH = r'\d{4}-(?:0[1-9]|1[0-2])'
@@ -28,10 +33,8 @@ def experience(periods):
 
 
 def rows(path):
-    if path.suffix.lower() == '.pdf':
-        result = subprocess.run(['pdftotext', '-enc', 'UTF-8', str(path.resolve()), '-'],
-                                capture_output=True, timeout=20, check=True)
-        yield {'resume': result.stdout.decode(), 'source': 'pdf', 'file': path.name}
+    if path.suffix.lower() in FORMATS:
+        yield document(path)
     elif path.suffix.lower() == '.txt':
         yield {'resume': path.read_text(encoding='utf-8')}
     elif path.suffix.lower() == '.csv':
@@ -52,17 +55,32 @@ def extract(row, low, high):
         return '' if value is None else str(value).strip()
 
     resume = field('resume') or field('evidenceExcerpt')
+    submitted = field('submitted') or field('submissionDate')
+    if submitted:
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', submitted):
+            raise ValueError('invalid submission date')
+        date.fromisoformat(submitted)
+    pages = [p['metadata'] for p in row.get('_pages', [])]
     flags = []
-    if not resume:
-        flags.append('missing_cv')
-    broken = bool(re.search(r'Spr ing|Kafk a|�|micro serv ices', resume, re.I))
-    if broken or (field('source') == 'pdf' and len(resume) < 30):
-        flags.append('check_pdf')
-        resume = ''
+    if pages:
+        if any(p['manualReviewRequired'] for p in pages):
+            flags.extend(['uncertain_extraction', 'manual_review'])
+            if field('source') == 'pdf':
+                flags.append('check_pdf')
+    else:
+        if not resume:
+            flags.append('missing_cv')
+        # Inline statements can be brief. Only document text layers require length checks.
+        issues = quality(resume)
+        if field('source') != 'pdf':
+            issues = [issue for issue in issues if issue not in ('short_text', 'empty')]
+        if issues:
+            flags.append('check_pdf')
+            resume = ''
     evidence = [{'source': key, 'text': value} for key, value in
                 [('resume', resume), ('cover', field('cover')), ('application', field('application'))] if value]
     text = '\n'.join(item['text'] for item in evidence)
-    if not text:
+    if not text and 'manual_review' not in flags:
         flags.append('manual_review')
     skills = [skill for skill in SKILLS if re.search(r'(?<!\w)' + re.escape(skill) + r'(?!\w)', text, re.I)]
     periods = re.findall(fr'\b({MONTH})\s*(?:to|–|-)\s*({MONTH}|present)\b', field('employment') or text, re.I)
@@ -102,7 +120,8 @@ def extract(row, low, high):
             raise ValueError('invalid experience claim')
         if 'unknown_experience' in flags:
             flags.remove('unknown_experience')
-    return dict(id=field('id'), skills=skills, statedBackendExperienceMonths=stated, experienceClaimYears=total,
+    return dict(id=field('id'), submitted=submitted or None, extractionPages=pages,
+                skills=skills, statedBackendExperienceMonths=stated, experienceClaimYears=total,
                 calculatedMonths=calculated, evidenceExcerpt=text, evidence=evidence,
                 expectedLpa=pay, salaryBand=status, salaryComparison=comparison,
                 attachmentReferenced=bool(field('attachment') or field('file')),
@@ -151,17 +170,34 @@ def run(files, output, low=18, high=24):
                 try:
                     for index, row in enumerate(rows(path), 1):
                         try:
+                            if path.suffix.lower() not in FORMATS and isinstance(row, dict):
+                                if '_pages' in row or '_documentDigest' in row:
+                                    raise ValueError('reserved document metadata')
                             extract(row, low, high)
                             data = json.dumps(row, sort_keys=True)
-                            key = hashlib.sha256(data.encode()).hexdigest()
-                            db.execute('INSERT OR IGNORE INTO submissions VALUES (?,?)', (key, data))
+                            # Recognition timing and OCR output must not change document identity.
+                            if '_documentDigest' in row:
+                                identity = json.dumps([row['file'], row['_documentDigest']])
+                                key = hashlib.sha256(identity.encode()).hexdigest()
+                                db.execute('INSERT INTO submissions VALUES (?,?) ON CONFLICT(key) '
+                                           'DO UPDATE SET data=excluded.data', (key, data))
+                            else:
+                                key = hashlib.sha256(data.encode()).hexdigest()
+                                db.execute('INSERT OR IGNORE INTO submissions VALUES (?,?)', (key, data))
                         except (TypeError, ValueError, OverflowError) as exc:
                             failures.append([path.name, index, str(exc)])
-                except (OSError, UnicodeError, csv.Error, ValueError, subprocess.SubprocessError) as exc:
+                except (OSError, TypeError, KeyError, OverflowError, csv.Error, ValueError, subprocess.SubprocessError) as exc:
                     failures.append([path.name, index+1, str(exc)])
             records = []
-            for key, data in db.execute('SELECT key,data FROM submissions ORDER BY rowid'):
-                item = extract(json.loads(data), low, high)
+            for position, (key, data) in enumerate(db.execute(
+                    'SELECT key,data FROM submissions ORDER BY rowid'), 1):
+                try:
+                    item = extract(json.loads(data), low, high)
+                except (TypeError, KeyError, ValueError, OverflowError):
+                    failures.append(['stored submission', position, 'invalid stored submission'])
+                    continue
+                for page in item['extractionPages']:
+                    page['sourceRef'] = 'doc-' + key[:16]
                 item['id'] = item['id'] or 'A-'+key[:16]
                 records.append(item)
             candidates = sorted(group(records), key=lambda c: c['id'])

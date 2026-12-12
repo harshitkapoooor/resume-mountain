@@ -244,3 +244,51 @@ test("salary comparison follows the intake band including decimals, unknowns and
   assert.deepEqual(await comparison("C003"), { minimumLpa: 46.25, maximumLpa: 60, currency: "INR",
     expectedCtcLpa: 45, status: "below", boundaryLpa: 46.25, differenceLpa: 1.25 });
 });
+
+test("submission dates and eight-day span survive intake and duplicate lookup", async t => {
+  const dir = store(t);
+  intake(dir, join(demoDirectory(dir), "applications.json"));
+  const found = await lookup("C008");
+  assert.ok("versions" in found && found.versions);
+  assert.equal(found.submissionSpanDays, 8);
+  assert.deepEqual(found.versions.map(v => [v.id, v.submitted]),
+    [["C005", "2026-12-04"], ["C008", "2026-12-12"]]);
+  const duplicatesPage = await duplicates.execute({}, ctx);
+  assert.ok("results" in duplicatesPage);
+  assert.equal(duplicatesPage.results[0].submissionSpanDays, 8);
+  assert.deepEqual(duplicatesPage.results[0].versions.map(v => v.submitted),
+    ["2026-12-04", "2026-12-12"]);
+  assert.equal(found.quotesWithheld, false);
+  assert.partialDeepStrictEqual(await summary.execute({}, ctx), {
+    submissions: 612, reviewGroups: 588, additionalGroupedSubmissions: 24,
+    keywordMatches: 41, copiedKeywordStrings: 21, manualReview: 24, checkPDF: 2,
+  });
+});
+
+test("real mixed PDF metadata reaches Eve without file names or unreviewed text", async t => {
+  const dir = store(t);
+  execFileSync("python3", ["-c",
+    "from check_documents import fixtures, Path; import sys; fixtures(Path(sys.argv[1]))", dir],
+    { cwd: "pipeline", stdio: "inherit" });
+  intake(dir, join(dir, "multi.pdf"), join(dir, "corrupt.pdf"), join(dir, "empty.pdf"));
+  const page = await list.execute({}, ctx);
+  assert.ok("results" in page);
+  assert.equal(page.total, 1);
+  const result = await lookup(page.results[0].id);
+  assert.ok("versions" in result && result.versions);
+  const v = result.versions[0];
+  assert.equal(v.submitted, null);
+  assert.equal(result.quotesWithheld, true);
+  assert.equal(v.evidence[0].text, null);
+  assert.deepEqual(v.extractionPages.map(p => [p.pageNumber, p.method]),
+    [[1, "poppler"], [2, "tesseract"], [3, "mixed"]]);
+  assert.equal(v.extractionPages[0].ocrConfidence, null);
+  assert.ok((v.extractionPages[1].ocrConfidence ?? 0) >= 70);
+  assert.deepEqual(v.extractionPages[1].nativeIndicators, ["empty"]);
+  assert.match(v.extractionPages[1].sourceRef, /^doc-[a-f0-9]{16}$/);
+  assert.deepEqual(v.skills, ["Java", "Python"]);
+  const failed = await failures.execute({}, ctx);
+  assert.ok("results" in failed);
+  assert.deepEqual(failed.results.map(r => r.category), ["pdf", "empty"]);
+  assert.doesNotMatch(JSON.stringify([result, failed]), /multi\.pdf|corrupt\.pdf|\/tmp|warehouse|nativeText|ocrText/);
+});

@@ -40,7 +40,8 @@ const flagInfo = {
   missing_cv: ["missing_information", "No CV text was supplied. An attachment may still be referenced."],
   check_pdf: ["damaged_extraction", "Resume extraction is suspect. Verify the original document."],
   unknown_experience: ["missing_information", "Duration of experience is unknown."],
-  manual_review: ["manual_review_required", "No usable evidence. Manual review is recorded."],
+  manual_review: ["manual_review_required", "Evidence is missing or uncertain. Manual review is recorded."],
+  uncertain_extraction: ["damaged_extraction", "Verify flagged pages against the original document."],
   possible_duplicate: ["possible_duplicate", "Linked submissions may belong to one person."],
   conflicting_experience: ["conflicting_claims", "Reported durations disagree. Clarification is suggested."],
 } as const;
@@ -65,7 +66,10 @@ function metadata(c: Pick<Candidate, "id" | "skills" | "flags">, missingAttachme
 }
 
 export function summary(c: Candidate) {
-  return { ...metadata(c, c.versions.some(noAttachment)), versionCount: c.versions.length };
+  const dates = c.versions.flatMap(v => v.submitted ? [Date.parse(v.submitted)] : []);
+  const submissionSpanDays = dates.length < 2 ? null
+    : (Math.max(...dates) - Math.min(...dates)) / 86_400_000;
+  return { ...metadata(c, c.versions.some(noAttachment)), versionCount: c.versions.length, submissionSpanDays };
 }
 
 function noAttachment(v: Version) {
@@ -87,7 +91,7 @@ export function canQuote(groups: Candidate[]) {
 type Version = Candidate["versions"][number];
 
 export function claim(v: Version) {
-  return { id: publicId(v.id), experienceClaimYears: v.experienceClaimYears,
+  return { id: publicId(v.id), submitted: v.submitted, experienceClaimYears: v.experienceClaimYears,
     statedBackendExperienceMonths: v.statedBackendExperienceMonths,
     calculatedMonths: v.calculatedMonths };
 }
@@ -95,6 +99,7 @@ export function claim(v: Version) {
 export function details(v: Version, quote: boolean) {
   return {
     ...metadata(v, noAttachment(v)),
+    extractionPages: v.extractionPages,
     salaryComparison: v.salaryComparison ?? null,
     ...claim(v),
     expectedLpa: v.expectedLpa, salaryBand: v.salaryBand,

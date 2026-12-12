@@ -1,7 +1,18 @@
 # Resume Mountain intake
 
 Run the commands from the repository root with Node 26, Python 3.10+ and
-Poppler installed. On Ubuntu, install Poppler with `sudo apt install poppler-utils`.
+Poppler and Tesseract installed. On Ubuntu, run:
+
+```bash
+sudo apt install poppler-utils tesseract-ocr tesseract-ocr-eng
+command -v pdfinfo pdfimages pdftotext pdftoppm tesseract
+tesseract --list-langs
+```
+
+Check that `eng` appears. The optional `sudo apt install python3-pypdf` enables
+generation of a password-protected fixture in the document test suite. Intake
+itself requires only the Python standard library and the command-line tools.
+
 Run `npm ci` after cloning. A model login is needed for live conversations only.
 
 ## First run with the complete demo
@@ -67,7 +78,7 @@ Keep failures.json beside it. Missing or invalid files raise errors.
 
 Pass `{ offset: 0, limit: 25 }` to any list, duplicate, failure, missing-information or baseline function. Offset is zero-based. Omit options for all results. Baseline totals cover every page. Pagination limits returned data but the complete snapshot is parsed in memory.
 
-Run `npm test` for the Python-to-TypeScript integration test. It uses temporary output and requires Poppler.
+Run `npm test` for the Python-to-TypeScript integration test. It uses temporary output, Poppler and Tesseract.
 Use opaque candidate IDs. The library strips extra fields and masks common email and phone formats in text.
 This cannot guarantee anonymization. Pre-redact real input, restrict local file access and keep raw SQLite data and error logs private.
 The library requires local filesystem access. Deployed environments need separate storage or packaged fictional data.
@@ -91,6 +102,7 @@ The extractor recognizes a small skill vocabulary and explicit formatted claims.
 
 ```bash
 python3 pipeline/check.py
+python3 -W error::ResourceWarning pipeline/check_documents.py
 npm run typecheck
 npm test
 npm run build
@@ -99,7 +111,11 @@ npm run build
 The tests use temporary stores and generate missing demo inputs in a temporary
 directory. The suite covers intake, replay, privacy, tool validation, filtered
 pagination, salary boundaries and processing flags. The build may warn about a
-missing production sandbox provider on a local machine without Docker.
+missing production sandbox provider on a local machine without Docker. Local
+intake runs directly on the host. Before using sandbox-dependent tools in
+production, configure an Eve sandbox provider or build with Docker available.
+The OCR tests close their temporary SQLite connections explicitly. An unclosed
+database warning indicates a resource leak and should be investigated.
 
 ## Eve handoff for Harshit
 
@@ -161,7 +177,7 @@ Unrecognized identifiers fail closed. Preferences are limited to recognized stru
 work modes. Missing dates mean no calculable range was extracted. A null value is unknown.
 Flags can overlap. An unreadable PDF may still yield a usable cover letter and does not
 itself count as an intake failure. This local setup requires provisioned snapshots on
-any other host and does not perform OCR.
+any other host. OCR runs only during local intake.
 
 ## Filtered gap reports and processing status
 
@@ -206,3 +222,87 @@ Describe check_pdf as suspected extraction trouble unless someone verifies the
 document. Preserve the manager's final decision. No changes to the agent prompt
 are needed for the data fields. Include both distinctions in future conversational
 evaluations, along with C003's salary band and the complete filtered CV list.
+
+## Scanned documents and submission dates
+
+| Input | How intake reads it |
+|---|---|
+| PDF | Poppler per page, with Tesseract fallback for scans or poor text layers |
+| PNG, JPG, JPEG | Tesseract with English data |
+| TXT | UTF-8 text |
+| CSV, JSON | Structured submissions with optional ISO dates |
+
+For a fresh checkout, run `python3 mountain612.py --check` first to create the
+examples below. For your own documents, replace the fixture paths with explicit
+local paths. Use a separate output store for document experiments. This example
+uses the generated fixtures without altering the 612-submission demo.
+
+```bash
+python3 pipeline/intake.py --out pipeline/local/documents \
+  mountain612/attachments/C004.pdf mountain612/attachments/C009.png \
+  mountain612/attachments/C010.pdf mountain612/attachments/C012.pdf
+export RESUME_RECORDS="$PWD/pipeline/local/documents/records.json"
+node --input-type=module -e "import {listCandidates} from './agent/lib/candidates.ts'; for (const c of listCandidates()) console.log(c.id, c.versions[0].extractionPages)"
+unset RESUME_RECORDS
+```
+
+To inspect the same document store in Eve, run
+`RESUME_RECORDS="$PWD/pipeline/local/documents/records.json" npm run dev -- --show-tools full`.
+Ask for the failed applications, then list candidate IDs and inspect a specific
+document's extraction pages. C010 is intentionally corrupt. Inspect `get_failed_applications` for failed
+inputs. Valid documents with uncertain pages are retained for review. If some
+pages fail, usable evidence from other pages is preserved. Blank pages can
+require review even when every other page is readable.
+
+JSON and CSV rows already contain supplied evidence. Intake never opens paths
+embedded in them. Each standalone file is an independent submission. Rerunning
+the same basename and document bytes refreshes that submission. Keep originals
+in a private location. Do not add the attachments to the full demo store.
+
+### Page metadata and privacy
+
+For each PDF page, Poppler extracts text. Empty, short, fragmented, malformed,
+symbol-heavy or repetitive output triggers rendering with pdftoppm and recognition
+with Tesseract. A substantial embedded image (150,000 pixels or more) also
+triggers OCR so a native header does not hide a scanned body. Mixed pages retain
+native text and append distinct OCR lines. Standalone images go directly to OCR.
+
+Each version has an `extractionPages` array. Entries include a one-based page number,
+opaque sourceRef, method (poppler, tesseract or mixed), nativeIndicators,
+qualityIndicators, ocrConfidence, processingFlags and manualReviewRequired.
+Confidence is the mean of available word confidence scores on a 0–100 scale,
+or null without a score. A score below 70 or unresolved quality issues require
+review. Uncertain OCR text stays out of skill and salary extraction. A high score
+cannot override a failed quality check. Inline records have no invented page data.
+
+The private SQLite submission stores the original text layer, OCR attempt and
+selected text for each page. Page metadata contains no filename or raw text.
+Selected text is also present in local records.json for processing. The Eve tool
+withholds quotations from unreviewed batches. Protect the entire output directory,
+including raw data and error logs. No third-party OCR service receives documents.
+
+### Dates and linked submissions
+
+Supply an ISO calendar date (`YYYY-MM-DD`) in `submitted` or `submissionDate` on
+a CSV/JSON row. Invalid dates fail that row. Unknown dates remain null, including
+standalone files without a date. File modification time is never used as a proxy.
+Re-run intake to refresh old snapshots. Candidate and duplicate tools return
+`submitted` per version and `submissionSpanDays` across the earliest and latest
+known dates when at least two are available. Check C005 (2026-12-04) and C008
+(2026-12-12) in the full demo. Both belong to C005 and the interval is eight days.
+
+### Limits and tests
+
+- Limits per direct document are 20 MiB, 25 PDF pages and 120 seconds. A single
+  Poppler process has 15 seconds and a Tesseract call has 25 seconds. Text or TSV
+  output over 4 MiB per call is rejected. Raster inputs are limited to 25 megapixels.
+- Password-protected documents require an authorized unlocked copy. Corrupt,
+  unsupported, oversized and zero-byte inputs are isolated in the failure list.
+  Missing OCR or language data does not stop subsequent submissions.
+- OCR uses English and a single text-block layout. Handwriting, columns, rotation,
+  unusual fonts, small images and complex tables may need manual transcription.
+  Quality indicators are heuristics. Review original pages before relying on claims.
+- `python3 pipeline/check_documents.py` creates temporary text, scanned, mixed,
+  multi-page, fragmented, blank, damaged, corrupt and image fixtures and runs real
+  OCR. It also checks missing binaries, timeouts, size limits, date validation and
+  replay. The encrypted case is skipped if pypdf is unavailable.
