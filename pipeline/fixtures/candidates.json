@@ -1,0 +1,8 @@
+[
+  {
+    "id": "C002",
+    "skills": ["Kotlin", "Spring Boot"],
+    "statedBackendExperienceMonths": 60,
+    "evidenceExcerpt": "Five years building backend services in Kotlin with Spring Boot."
+  }
+]
