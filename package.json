@@ -12,6 +12,7 @@
     "dev": "eve dev",
     "eval": "eve eval",
     "start": "eve start",
+    "test": "node --test --test-isolation=none pipeline/lookup.test.ts",
     "typecheck": "tsc"
   },
   "dependencies": {

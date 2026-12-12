@@ -1,0 +1,41 @@
+[
+  {
+    "id": "C001",
+    "resume": "Four years of Go and Postgres at a payments company. Back at work for six months."
+  },
+  {
+    "id": "C002",
+    "resume": "Five years building backend services in Kotlin with Spring Boot.",
+    "statedBackendExperienceMonths": 60
+  },
+  {
+    "id": "C003",
+    "resume": "Java Spring Boot Postgres. One year of experience. Expected CTC: ₹45 LPA."
+  },
+  {
+    "id": "C004",
+    "resume": "Kafk a Spr ing micro serv ices 20 19–pres ent",
+    "cover": "I maintained an order tracking service and investigated delivery delays. (Synthetic cover letter for demo.)"
+  },
+  {
+    "id": "C005",
+    "phone": "0000000000",
+    "resume": "Five years of experience.",
+    "experienceClaimYears": 5
+  },
+  {
+    "id": "C005b",
+    "phone": "0000000000",
+    "resume": "Seven years of experience.",
+    "experienceClaimYears": 7
+  },
+  {
+    "id": "C006",
+    "application": "Built payment reconciliation handling 40M txns/day. Open to discuss. Notice 90 days, negotiable."
+  },
+  {
+    "id": "C007",
+    "resume": "Three years of Java. Remote only, can visit Pune once a quarter.",
+    "preference": "remote only"
+  }
+]

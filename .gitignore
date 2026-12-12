@@ -9,3 +9,11 @@ node_modules
 dist
 .DS_Store
 *.tsbuildinfo
+
+# Intake outputs, including custom --out directories
+applications.db*
+records.json
+failures.json
+report.csv
+records.tmp
+failures.tmp
