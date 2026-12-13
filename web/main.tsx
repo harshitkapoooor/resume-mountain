@@ -81,7 +81,10 @@ type Person = {
     key: string;
     priority: string;
     status: string;
+    evidenceType?: string;
+    source?: string;
     reason: string;
+    counterQuote?: string;
     quote?: string;
     earned: number;
     weight: number;
@@ -1175,8 +1178,22 @@ function Evidence({ p }: { p: Person }) {
             <strong>{f.key}</strong>
             <strong className={"warn " + f.status}>{f.status}</strong>
           </div>
+          {f.evidenceType && (
+            <small>
+              {[f.evidenceType, f.source].filter(Boolean).join(" • ")}
+            </small>
+          )}
           <p>{f.reason}</p>
-          {f.quote && <blockquote>{f.quote}</blockquote>}
+          {f.quote && (
+            <blockquote style={{ whiteSpace: "pre-wrap" }}>
+              {f.quote}
+            </blockquote>
+          )}
+          {f.counterQuote && (
+            <blockquote style={{ whiteSpace: "pre-wrap" }}>
+              {f.counterQuote}
+            </blockquote>
+          )}
         </article>
       ))}
       {(
@@ -1209,9 +1226,11 @@ function Evidence({ p }: { p: Person }) {
           .map(
             (f) => "What experience can you share related to " + f.key + "?",
           ),
-        "Which project best demonstrates your work with " +
-          p.findings[0].key +
-          "?",
+        p.findings.length
+          ? "Which project best demonstrates your work with " +
+            p.findings[0].key +
+            "?"
+          : "Which project best demonstrates your relevant work?",
       ].map((q, i) => (
         <p key={i}>{q}</p>
       ))}
