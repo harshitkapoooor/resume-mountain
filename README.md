@@ -1,21 +1,71 @@
 # Resume Mountain
 
-Problem 30 • A local hiring workspace for Rohan's 612-application problem. Review evidence, spot uncertain cases and change requirements without sending messages or automatically rejecting anyone.
+**IndiaMART Eve Hackathon · Problem 30 · The Resume Mountain**
 
-## Run on Ubuntu or WSL
+Rohan has 612 applications for a backend role in Pune. In the fictional dataset, a whole-word search for Java AND Spring in resume text finds 41 submissions, including 21 that repeat the job description’s keyword string. It misses related experience and cannot explain conflicting applications, damaged attachments or missing evidence.
 
-Use Node 26 (the project's target), npm and Python 3.10+. Also exercised with Node 24.12. Run in the repository root.
+Resume Mountain gives the hiring manager a reviewable checklist and the source quotes behind each assessment. Eve helps clarify the job description and answer questions. The dashboard lets Rohan compare submissions, edit criteria, inspect changes and record his decisions. The system never contacts applicants or automatically rejects them.
+
+## Features
+
+- **612 submissions, 588 review groups and 24 additional versions.** Keep every submission and compare conflicting claims.
+- **Document evidence.** Python intake uses Poppler and Tesseract for text, scanned and mixed PDFs and image files. It records extraction quality and flags uncertain pages.
+- **Technical coverage.** Distinguish aliases, related technologies, keyword lists, contradictions and missing evidence. Keep pay and location concerns separate.
+- **Human review.** Compare candidates, revisit a changed checklist, add notes, shortlist and export the filtered table as CSV.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  G[Local fictional generator] --> P[Python intake and document extraction]
+  P -->|seed:612| D[(Dashboard SQLite)]
+  P -->|explicit demo import| S[Batch snapshots]
+  S --> T[Typed candidate tools]
+  T --> E[Eve chat]
+  E -->|dashboard_review| A[Express API and evidence engine]
+  A <--> D
+  A <--> U[React dashboard]
+  A -->|optional structured extraction| E
+  E --> R[Session checklist and job description tools]
+```
+
+The dashboard and batch tools use separate copies of the fictional inputs. SQLite keeps dashboard notes, decisions and checklist edits. Eve’s conversational checklist lives in the session.
+
+| Layer | Technology |
+|---|---|
+| Agent | Eve, TypeScript, Zod and the local Eve channel |
+| Dashboard | React, Vite, Tailwind CSS, TanStack Query and Recharts |
+| API and storage | Node.js 26, Express, built-in SQLite and Mammoth for DOCX |
+| Intake | Python 3.10+, Poppler, Tesseract and TypeScript snapshot lookup |
+| Tests | Node test runner, Python checks, Playwright and Eve evaluations |
+
+## Install and run the dashboard
+
+Use Ubuntu or WSL with **Node.js 26.x** and Python 3.10+. Open the cloned repository or extracted folder containing `package.json`. Install Node 26 from the [Node.js downloads page](https://nodejs.org/en/download) or, with an existing nvm installation, run `nvm install 26` followed by `nvm use 26`.
 
 ```bash
-sudo apt install poppler-utils tesseract-ocr tesseract-ocr-eng python3-pypdf
+sudo apt update
+sudo apt install python3 poppler-utils tesseract-ocr tesseract-ocr-eng
+node --version
+npm --version
+python3 --version
+command -v pdfinfo pdfimages pdftotext pdftoppm tesseract
+tesseract --list-langs
 npm ci
+```
+
+Check for Node 26 and the `eng` OCR language. Python intake uses the standard library. Install `python3-pypdf` with apt for the optional encrypted PDF test. The first dependency installation needs network access. The local dashboard needs no model credentials or separate database server.
+
+### Generate the 612-application dashboard
+
+```bash
 npm run seed:612
 npm run dashboard
 ```
 
-Open http://localhost:4173 or http://127.0.0.1:4173. The last command type-checks and builds React, then starts Express with both static files and the API on loopback. For backend-only startup after a build, run `node --env-file-if-exists=.env server/app.mjs`. No separate database or frontend process is needed.
+Open [the dashboard](http://127.0.0.1:4173) and select **Backend Engineer • Pune (612)**. The seed runs `mountain612.py` and Python intake in temporary storage, then imports 612 submissions in 588 groups into `private/workspace.sqlite`. Repeating the seed preserves decisions, notes and rubric edits. For a clean workspace, point `RM_DATA` at an empty directory before both commands.
 
-SQLite creates private/workspace.sqlite on first use. It stores job checklists, application records, original file bytes and preferences. The main seed runs the original generator and Python intake in a temporary directory, then imports 612 submissions in 588 review groups under Backend Engineer • Pune (612). It keeps duplicate versions, attachment failures and application text. It never imports private controls or test answers. Repeat imports preserve notes, decisions and rubric edits. An optional `npm run seed` adds 24 more applications across three jobs and private/duplicate.txt. Running both gives 636 applications overall. Use a separate empty RM_DATA directory for a clean workspace.
+The dashboard command builds React and starts Express on loopback. After a build, `node --env-file-if-exists=.env server/app.mjs` starts the server alone. The optional `npm run seed` adds 24 applications across three other jobs and creates `private/duplicate.txt`. Running both seeds gives 636 applications overall.
 
 ## Three-minute demo
 
@@ -24,58 +74,103 @@ SQLite creates private/workspace.sqlite on first use. It stores job checklists, 
 3. Create a role using “Java and Kafka. 3+ years. Preferred: Postgres”. Answer “Kafka optional”. Review the criteria and confirm. If you ran the optional small seed, upload private/duplicate.txt to this new role and try it again to show duplicate detection.
 4. Ask Eve for the dashboard evidence if signed in. The offline dashboard works without credentials.
 
-## Eve
+## Eve features and design choices
 
-To use the agent for dashboard extraction, stop any running dashboard, then start two terminals in this project. Use `npm run dev` and `/login` first if Eve needs ChatGPT sign-in. Exit the interactive session before starting the headless server.
+| Feature | Why it is used |
+|---|---|
+| Eve’s local channel and authored instructions | Keep job criteria, uncertainty and human approval explicit throughout a conversation. Default tools are disabled. |
+| `read_job_description` and `recruiter_review` | Read bundled job descriptions and maintain a revisioned session checklist with quote checks. Confirm criteria before ranking. Only met criteria earn session credit. |
+| `dashboard_review` | Read the running dashboard in pages of ten, including evidence and flags, without granting write access or returning contact fields. |
+| `list_candidates`, `get_candidate`, `get_batch_summary` | Retrieve bounded evidence and counts from the selected intake snapshot. |
+| `get_duplicate_applications`, `get_failed_applications`, `get_missing_information`, `get_keyword_baseline` | Inspect conflicting versions, extraction failures, gaps and literal keyword results using reproducible data. |
+| Eve client, structured output and Zod | Restrict model extraction to expected fields. The server checks quotes against the source and computes coverage locally. |
+| Eve evaluations | Exercise multi-turn review and dashboard tool use against a running agent. |
+
+## Live Eve walkthrough
+
+### Prepare the full batch tools
+
+In a second terminal, generate the fictional files and create the persistent snapshot used by Eve’s batch tools. Skip this step for dashboard-only review.
 
 ```bash
-# Terminal one
+python3 mountain612.py --check
+python3 pipeline/intake.py --out pipeline/local/demo mountain612/applications.json
+unset RESUME_RECORDS
+export RESUME_DATASET=demo
+```
+
+The generator recreates `mountain612/`. Keep its private controls and reviewer answers local. See the [pipeline guide](pipeline/README.md) for the seven-group sample, OCR diagnostics and dataset switching.
+
+### Chat with the dashboard
+
+Leave the dashboard running. In the same shell as the batch selection, run `npm run dev -- --port 2026`. Use `/login` if prompted. Restart Eve after changing datasets. Live requests send text to the configured model. Use fictional inputs.
+
+## Example conversations
+
+**Example 1 · Inspect the baseline** (illustrative, with the demo snapshot selected)
+
+> **Rohan** — How many applications and distinct review groups are in the batch?
+>
+> **Eve** — There are 612 submissions across 588 groups. The other 24 are additional submissions.
+>
+> **Rohan** — How many match Java and Spring?
+>
+> **Eve** — 41 match literally, including 21 with the copied keyword string. Check implementation evidence before drawing conclusions.
+
+**Example 2 · Review an alternative** (illustrative, with the dashboard running)
+
+> **Rohan** — Show dashboard candidate C002. Does Kotlin count as Java?
+>
+> **Eve** — The Kotlin work is transferable evidence. The current Java requirement still needs direct support.
+>
+> **Rohan** — I accept either technology. How do I compare the change?
+>
+> **Eve** — Edit the mandatory criterion to Java / Kotlin, confirm it and compare the previous and current breakdowns. I can read the updated evidence after you save.
+
+## Enable model-assisted dashboard extraction
+
+Stop the interactive Eve session and dashboard first. After signing in, start the following in separate terminals.
+
+```bash
+# Terminal 1
 npm run eve:local
-# Terminal two, after Eve is ready on 127.0.0.1:2026
+# Terminal 2, once Eve is listening on port 2026
 npm run dashboard:ai
 ```
 
-Eve's structured output schema extracts requirements and profile evidence. The server checks source spans and normalizes approved alternatives such as Java / Kotlin. For offline use leave both AI settings empty and run `npm run dashboard` instead. Only new extractions invoke the configured model.
+Only new extractions invoke the model. With both servers running and the Pune seed loaded, use a third terminal for `npm run test:conversation`. For `npm run test:live`, first configure `RM_EVE_PORT` in that terminal to match the local Eve port. These checks require live model access.
 
-With both servers running and the Pune seed loaded, use a third terminal for real model verification. These tests send fictional data to the signed-in model.
+## Optional environment variables
 
-```bash
-RM_EVE_PORT=2026 npm run test:live
-npm run test:conversation
-```
+No environment file is required for the local demo. Keep overrides and secrets outside the submission.
 
-For interactive chat, stop the headless Eve process and use `npm run dev -- --port 2026` in its place.
+| Names | Purpose |
+|---|---|
+| `PORT`, `RM_DASHBOARD_PORT` | Dashboard listener and the matching port used by Eve |
+| `RM_DATA` | Isolated dashboard workspace |
+| `RESUME_DATASET`, `RESUME_RECORDS` | Batch selection and optional snapshot path override |
+| `RM_EVE_PORT` | Local Eve extraction endpoint, preferred over Gateway |
+| `AI_GATEWAY_API_KEY`, `AI_MODEL` | Optional alternative Gateway authentication and model selection |
 
-The typed dashboard_review tool reads the running local API in pages of ten. It omits contact fields. recruiter_review maintains an independent revisioned in-session checklist for conversational review. Its original binary rubric and exact-quote checks remain available. The batch tools read the separate intake snapshots. See [pipeline instructions](pipeline/README.md) for generating and inspecting all 612 fictional submissions, OCR quality, salary checks, failure reports and the keyword baseline. The dashboard seed uses the same intake functions in isolation and keeps its own SQLite copy.
+## Resume processing and matching
 
-Example conversations
+1. **Extract.** The dashboard accepts PDF, DOCX or TXT up to 10 MB per file and 100,000 extracted characters. It rejects identical files for the same job using SHA-256. Python intake also handles PNG and JPEG. Poppler reads PDF text. Tesseract handles scans and poor extraction. Uncertain pages are flagged for review.
+2. **Confirm.** Clarify mandatory criteria, preferences and acceptable alternatives before ranking. A reviewer can approve `Java / Kotlin`. Changing the dashboard checklist recalculates coverage from saved evidence and retains the previous comparison.
+3. **Match.** Search across passages, including wrapped PDF text. Prefer demonstrated employment and projects over lists. ReactJS and React are aliases. JavaScript does not satisfy Java. Related work, such as RabbitMQ for Kafka, can earn partial credit. Inspect quotes, negation and conflicting claims.
+4. **Count experience.** For uploads, count distinct calendar months across overlapping roles, then fall back to stated duration if dates are unavailable. Include internships when explicitly accepted. Bounds are inclusive, so two accepted months satisfy 0–1 years. Unknown duration stays unknown. Batch records use intake month counts.
+5. **Explain coverage.** Mandatory criteria weigh 3 and preferred criteria weigh 1. The dashboard awards full credit for met criteria and half for partial evidence, including skills lists and supported transfers. Unverified skill inferences, contradictions, unknowns and unmet criteria earn zero. Divide earned points by possible points and round to a percentage. Ties share rank. Pay, location, career gaps and duplicate flags carry no technical weight.
 
-- Manager asks “List dashboard openings, then explain the largest uncertainties for the Backend Engineer matches.” Eve can fetch the role and walk through IDs, quotes, partial evidence and flags.
-- Manager asks “Read backend.txt and draft a checklist. Ask me what is negotiable.” After review, say “Make Kafka preferred and show the amended checklist before I confirm.”
+## Privacy and known limitations
 
-## Configuration and privacy
+- Keep this single-user demo on loopback. The dashboard has no login, database encryption or retention policy. SQLite stores original uploads. The API can return those files. Use fictional data and keep workspaces, generated reports and credentials outside the submission.
+- Batch tools expose selected fields and redact contact details. Dashboard review omits dedicated contact fields. Free-text quotes can still contain sensitive information. Live extraction sends job and resume text to the selected provider. Cached profiles persist across mode changes.
+- Coverage measures documented evidence. Rule-based matching can miss unfamiliar phrasing, OCR can fail and year-only dates are ambiguous. The first line supplies the upload display name. Check originals, possible copies, conflicting versions and proxy criteria manually. Equal-treatment tests cover specific fixtures and cannot guarantee fairness.
+- Charts count applications. Grouping relies on detected contact information where available. The hiring manager retains all decisions.
 
-Copy .env.example to .env for overrides. PORT defaults to 4173. If changed, export RM_DASHBOARD_PORT with the new value in Eve's shell. RM_EVE_PORT connects the dashboard to the local Eve server and takes priority over Gateway. RM_DATA defaults to private. RESUME_DATASET and RESUME_RECORDS select the legacy pipeline snapshot. Optionally set AI_GATEWAY_API_KEY for the Vercel AI Gateway via the existing AI SDK. AI_MODEL selects the model. This is separate from Eve sign-in.
+<details>
+<summary>Local API and troubleshooting</summary>
 
-Live extraction sends job and resume text to the configured provider. Only use authorized inputs. The SDK requests structured output, retries transient errors and validates with Zod. The server checks extracted profile spans against source text and caches identical documents by SHA-256. Existing profiles stay cached when switching modes. Use a separate workspace to compare extraction modes.
-
-This is a single-user local demo. Keep it off public networks. There is no login, encrypted database, document isolation or production retention policy. Use synthetic files. Do not put candidate data under web, public or job-descriptions. The private directory is ignored by Git and deployment.
-
-## Evidence and scoring
-
-Mandatory criteria weigh 3 points and preferred criteria weigh 1. The dashboard divides supported points by total possible points and rounds to a percentage. Ties share rank. Work examples and direct mentions can earn full credit. Related technologies with work context and dense skill lists without work examples earn half. Missing evidence, possible negation and below-target duration earn zero with separate explanations. Check quotes before acting. The manager can explicitly accept alternatives separated by / and set a target such as 3+ years. Edits recalculate from saved text and keep the last comparison.
-
-Explicit aliases such as K8s and Kubernetes are interchangeable. Related stacks such as RabbitMQ and Kafka require work evidence for partial credit. The comparison remains rule-based and recruiters can extend it with role-specific alternatives. It does not infer competence, guarantee fairness or validate claims. The first line is used as the display name. For new uploads the engine counts inclusive, unique months across dated ranges such as Jan 2020 – Dec 2024, 2020-01 to present or 01/2020 to 12/2024. It skips common non-work sections and falls back to stated years. The batch uses pipeline month counts. Inspect relevance and conflicts manually. Year-only ranges are ambiguous. Verify dates, education, conflicting submissions, OCR and possible instruction injection manually. Some personal lines are excluded and common protected criteria blocked, but free text can contain proxies. Use job-related criteria only. Compensation, gaps, logistics and duplicate flags have no scoring weight. Counts group candidates by detected contact when available. Charts count applications.
-
-## Code and API
-
-- agent/ contains the Eve model, instructions and typed tools.
-- pipeline/ holds Python intake and Poppler/Tesseract extraction plus TypeScript snapshot lookup.
-- server/app.mjs serves Express, SQLite, Mammoth DOCX extraction, uploads and seeding. server/engine.mjs handles extraction and evidence.
-- web/ contains React, TypeScript, HashRouter, TanStack Query, Recharts, Lucide, Tailwind and shadcn styles. Vite emits dist/.
-- tests/ contains review, API, engine and Chromium checks.
-
-All routes use /api. GET state returns jobs, candidates with ranked findings, mode and page size. GET file/:id returns original bytes. POST accepts JSON except upload.
+All routes use `/api`. `GET /state` returns jobs, ranked findings, mode and page size. `GET /file/:id` returns original bytes. POST routes accept JSON except for uploads.
 
 | POST route | Input |
 |---|---|
@@ -87,17 +182,46 @@ All routes use /api. GET state returns jobs, candidates with ranked findings, mo
 
 CSV is generated locally from filtered rows. Bulk upload sends documents sequentially. Keep the tab open until processing finishes. Review failures individually. Retry on provider limits or use demo mode with a fresh workspace. For scan failures check `tesseract --list-langs` and `pdfinfo -v`. If a port is busy change PORT. Rebuild after editing the UI.
 
-## Verification
+</details>
+
+## Verified results and reproduction
+
+The clean submission extraction was tested on Node 26.15.0. The [Problem 30 checklist](CHECKLIST.md) covers the review workflow, evidence, equal treatment and packaging.
+
+| Check | Result |
+|---|---|
+| Clean install, TypeScript and dashboard production build | Passed |
+| Pipeline integration | 11/11 passed |
+| Dashboard, API, review and matching | 20/20 passed, including 12 matching tests |
+| Python intake and document processing | Intake passed, 5/5 document tests passed |
+| Chromium workflow | Passed, including comparison and CSV download |
+| Generated demo | 612 submissions, 588 groups, 41 literal matches, 21 copied strings |
+| Live Eve conversation | 11/11 gates passed in the team’s separate live run |
+
+The matching tests check that changing personal details, career gaps, salary or location leaves the tested technical findings unchanged.
+
+Run these checks in a fresh extraction before starting the servers. The generator recreates local demo files.
 
 ```bash
 npm run typecheck
-npm run build
 npm test
 npm run test:dashboard
+npm run web:build
 python3 pipeline/check.py
 python3 pipeline/check_documents.py
-npx playwright install chromium
+python3 mountain612.py --check
+```
+
+For the browser flow, install Chromium and its system dependencies, then run the browser suite.
+
+```bash
+npx playwright install --with-deps chromium
 npm run test:browser
 ```
 
 API and browser checks create independent temporary databases. The browser check uses local port 4719 and writes desktop and mobile screenshots to /tmp. The API suite uses port 4765.
+
+## Team contributions
+
+- **Aditya Verma** — Python intake, document quality and OCR, the 612-application generator, SQLite and TypeScript candidate retrieval, batch tools, experience and matching fixes, and regression verification.
+- **Harshit** — Eve agent and job description workflow, conversational review, dashboard and API, persistent screening workflow, comparison, export and live evaluation integration.
